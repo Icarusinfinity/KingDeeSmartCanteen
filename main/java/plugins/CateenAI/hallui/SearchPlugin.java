@@ -1,0 +1,146 @@
+package plugins.CateenAI.hallui;
+
+import com.alibaba.fastjson.JSONObject;
+import kd.bos.cache.CacheFactory;
+import kd.bos.cache.DistributeSessionlessCache;
+import kd.bos.dataentity.entity.DynamicObject;
+import kd.bos.dataentity.serialization.SerializationUtils;
+import kd.bos.dataentity.utils.StringUtils;
+import kd.bos.form.FormShowParameter;
+import kd.bos.form.ShowType;
+import kd.bos.form.control.Search;
+import kd.bos.form.control.events.SearchEnterEvent;
+import kd.bos.form.control.events.SearchEnterListener;
+import kd.bos.form.plugin.AbstractFormPlugin;
+import kd.bos.list.ListFilterParameter;
+import kd.bos.list.ListShowParameter;
+import kd.bos.orm.query.QCP;
+import kd.bos.orm.query.QFilter;
+import kd.bos.servicehelper.BusinessDataServiceHelper;
+import kd.bos.servicehelper.DispatchServiceHelper;
+
+import java.util.*;
+
+public class SearchPlugin extends AbstractFormPlugin implements SearchEnterListener {
+
+    // 搜索控件标识
+    private final static String KEY_SEARCH = "up14_searchap";
+
+    @Override
+    public void registerListener(EventObject e) {
+        // 侦听搜索控件的搜索事件
+        Search search = getView().getControl(KEY_SEARCH);
+        search.addEnterListener(this);
+        super.registerListener(e);
+    }
+
+    /**
+     * 用户敲入搜索字符时，即时触发：输出模糊搜索结果
+     */
+    @Override
+    public List<String> getSearchList(SearchEnterEvent evt) {
+        Search search = (Search) evt.getSource();
+        if (StringUtils.equals(KEY_SEARCH, search.getKey())) {
+            String searchText = evt.getText();
+            if (StringUtils.isNotBlank(searchText))
+                return this.doSearchList(searchText);
+        }
+        return null;
+    }
+    private List<String> doSearchList(String searchText) {
+        // 模糊搜索结算方式
+        // 构建取数条件
+        String fields = "number,name";
+        // Create an empty filter array (no filters)
+        QFilter filter1 = new QFilter("name", QCP.like, "%" + searchText + "%");
+        QFilter[] filter = new QFilter[]{filter1};
+        // Load the data
+        DynamicObject[] collection = BusinessDataServiceHelper.load("up14_dish", fields, filter);
+        Map<String, String> searchList = new HashMap<String, String>();
+        for (DynamicObject obj : collection) {
+            searchList.put("up14_dish" + " " + obj.get("number").toString(), "" + obj.get("name"));
+        }
+        // 把本次搜索结果放到页面缓存：后续search事件要用到
+        getPageCache().put("searchList", SerializationUtils.toJsonString(searchList));
+        return new ArrayList<>(searchList.values());
+    }
+    @Override
+    public void search(SearchEnterEvent evt) {
+        Search search = (Search) evt.getSource();
+        if (StringUtils.equals(KEY_SEARCH, search.getKey())) {
+            String searchText = evt.getText();
+            this.doSearch(searchText);
+        }
+    }
+    /**
+     * 实现搜索
+     * @param searchText 搜索文本
+     */
+    private void doSearch(String searchText) {
+        Boolean AI = (Boolean) this.getModel().getValue("up14_checkboxfield");// 是否使用AI
+        if (AI) {
+            // 呼出gpt对话框
+            if (this.getView().getMainView() == null) {
+                // 可抛自定义异常、打日志，提示主视图获取失败
+                throw new RuntimeException("主视图获取失败，无法执行搜索流程");
+            }
+            String s=null;
+            String pageId = this.getView().getMainView().getPageId();
+            Object pkValue = getProcessFid("process-250710922E8119");// 获取流程ID
+            JSONObject needJson = new JSONObject();
+            // 从数据库中获取书籍列表
+            String dishList = "";
+            String fields = "name";
+            QFilter[] filters = new QFilter[0];
+            DynamicObject[] dys = BusinessDataServiceHelper.load("up14_dish", fields, filters);
+            for (DynamicObject dy : dys) {
+                dishList += dy.getString("name") + ",";
+            }
+            needJson.put("dishList", dishList);
+            needJson.put("userNeed", searchText);
+            DistributeSessionlessCache cache = CacheFactory.getCommonCacheFactory().getDistributeSessionlessCache("customRegion");
+            cache.put("openFlag", "false");
+            DispatchServiceHelper.invokeBizService("ai", "gai", "GaiService","selectProcessInSideBar",pkValue, pageId, "----------------------正在搜索----------------------\n");
+            DispatchServiceHelper.invokeBizService("ai", "gai", "GaiService","startProcessInSideBar", pkValue, pageId, new HashMap(), needJson.toJSONString());
+            for (int i = 1; i <= 10; ++i) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+                String openFlag = cache.get("openFlag");
+                if (openFlag != null && openFlag.equals("true")) {
+                    FormShowParameter formShowParameter = new FormShowParameter();
+                    formShowParameter.setFormId("up14_dishjia");
+                    formShowParameter.getOpenStyle().setShowType(ShowType.Modal);
+                    this.getView().showForm(formShowParameter);
+                    break;
+                }
+            }
+        } else {
+            ListShowParameter lsp = new ListShowParameter();// 创建一个列表参数对象
+            lsp.setFormId("bos_list");// 想打开的列表字段名
+            lsp.setBillFormId("up14_dish");// 想打开的列表字段名
+            lsp.getOpenStyle().setShowType(ShowType.Modal);
+            ListFilterParameter listFilterParameter = new ListFilterParameter();
+            QFilter qFilter = new QFilter("name", QCP.like, "%" + searchText + "%");
+            listFilterParameter.setFilter(qFilter);
+            lsp.setListFilterParameter(listFilterParameter);
+            this.getView().showForm(lsp);
+        }
+    }
+
+    public Object getProcessFid(String billNo) {// 获取流程ID
+
+        String s=null;
+        DynamicObject dynamicObject = BusinessDataServiceHelper.loadSingle("gai_process",// 表名
+                "number," +
+                        "id",
+                (new QFilter("number", QCP.equals, billNo)).toArray());// 构建取数条件
+        long idd = dynamicObject.getLong("id");
+        return Long.parseLong(String.valueOf(idd));
+    }
+
+
+
+}
