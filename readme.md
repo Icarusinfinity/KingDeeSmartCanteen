@@ -143,8 +143,6 @@ select t.furl, t.fusername, t.fpassword from t_mc_zookeeper t ;
 
 ## 🤝 联系我们
 
-请使用云之家扫描以下二维码。
-
-### 苍穹开发者工具交流反馈群
- ![qrcode](docs/images/cosmic-studio-qrcode.png)
+- 邮箱：`chihior_ning@qq.com`,`2621455118@qq.com`
+ 
 
